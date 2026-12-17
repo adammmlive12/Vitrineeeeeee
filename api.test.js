@@ -1,0 +1,23 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {spawn} from 'node:child_process';
+import {mkdtempSync} from 'node:fs';
+test('accounts, profiles, media and analytics',async t=>{
+  const s=spawn(process.execPath,['server.js'],{env:{...process.env,PORT:'3111',DATA_DIR:mkdtempSync('/tmp/v-')}});t.after(()=>s.kill());
+  await new Promise(r=>s.stdout.once('data',r));
+  const call=(p,method='GET',body,headers={})=>fetch('http://localhost:3111/api/'+p,{method,body,headers});
+  const reg=await call('register','POST','{"username":"nova","password":"starlight1"}');assert.equal(reg.status,200);
+  const cookie=reg.headers.get('set-cookie').split(';')[0];
+  assert.equal((await call('register','POST','{"username":"NOVA","password":"starlight1"}')).status,409);
+  assert.equal((await call('register','POST','{"username":"edit","password":"starlight1"}')).status,400);
+  assert.equal((await call('login','POST','{"username":"nova","password":"wrongpass"}')).status,401);
+  assert.equal((await call('me','PUT','{}')).status,401);
+  assert.equal((await call('me','PUT','{"handle":"nova","name":"Nova","listed":true}',{cookie})).status,200);
+  assert.equal((await call('me','PUT','{"handle":"nova"}',{cookie,origin:'https://evil.example'})).status,403);
+  const p=await (await call('profiles/nova')).json();assert.equal(p.name,'Nova');
+  await call('hit','POST',JSON.stringify({id:p.id}));await call('hit','POST',JSON.stringify({id:p.id,link:'s-github'}));
+  const st=await (await call('stats','GET',undefined,{cookie})).json();assert.equal(st.total,1);assert.equal(st.clicks[0].n,1);
+  const up=await (await call('media','POST','0123456789',{cookie,'content-type':'audio/mpeg'})).json();
+  const part=await fetch('http://localhost:3111'+up.url,{headers:{range:'bytes=2-4'}});assert.equal(part.status,206);assert.equal(await part.text(),'234');
+  assert.equal((await call('media','POST','x',{cookie,'content-type':'text/html'})).status,415);
+});
